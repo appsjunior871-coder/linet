@@ -65,6 +65,9 @@ select{min-height:44px;border-radius:10px;border:1px solid rgba(255,255,255,.18)
 .prog i{display:block;height:100%;width:0;background:var(--acc)}
 .icon-book{width:120px;height:84px}
 .msg{color:#ffd0c8;margin-top:12px;min-height:1em}
+.toast{position:fixed;left:50%;bottom:78px;transform:translateX(-50%);background:rgba(20,13,9,.94);border:1px solid rgba(255,255,255,.2);padding:11px 18px;border-radius:12px;z-index:20;max-width:90vw;text-align:center;box-shadow:0 6px 20px rgba(0,0,0,.45)}
+.toast.bad{border-color:rgba(255,140,120,.5);color:#ffd0c8}
+.btn[disabled]{opacity:.5;cursor:progress}
 @media(max-width:600px){.show-s{display:inline}.top{flex-wrap:nowrap;gap:6px}.top h1{max-width:none;flex:1;font-size:16px}.btn{padding:0 10px}.hide-s{display:none}.stage{padding:8px}}
 @media(prefers-reduced-motion:reduce){.leaf,.leaf .shade{transition:none}}
 </style>
@@ -76,6 +79,7 @@ select{min-height:44px;border-radius:10px;border:1px solid rgba(255,255,255,.18)
   <button class="btn" id="zoomOut" title="Dézoomer" aria-label="Dézoomer">−</button>
   <button class="btn" id="zoomIn" title="Zoomer" aria-label="Zoomer">+</button>
   <button class="btn hide-s" id="mode" title="Une ou deux pages">Double page</button>
+  <button class="btn" id="dl" title="Télécharger en double page" aria-label="Télécharger en double page" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg></button>
   <button class="btn" id="full" title="Plein écran" aria-label="Plein écran"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
   <button class="btn primary" id="open"><span class="hide-s">Ouvrir un PDF</span><span class="show-s">Ouvrir</span></button>
   <input type="file" id="file" accept="application/pdf,.pdf" hidden>
@@ -95,7 +99,7 @@ select{min-height:44px;border-radius:10px;border:1px solid rgba(255,255,255,.18)
       <button class="btn primary" id="open2">Choisir un PDF</button>
       <div class="prog" id="prog"><i></i></div>
       <div class="msg" id="msg" role="status"></div>
-      <small>Le fichier reste sur votre appareil : rien n'est envoyé en ligne.<br>Clavier : ← → pour tourner, + − pour zoomer, F pour le plein écran.</small>
+      <small>Le fichier reste sur votre appareil : rien n'est envoyé en ligne.<br>Clavier : ← → pour tourner, + − pour zoomer, F pour le plein écran.<br>Une fois ouvert, vous pourrez le retélécharger en double page.</small>
     </div>
   </div>
   <div class="book" id="book" hidden>
@@ -120,6 +124,7 @@ select{min-height:44px;border-radius:10px;border:1px solid rgba(255,255,255,.18)
 const $=id=>document.getElementById(id);
 const book=$('book'),pL=$('pL'),pR=$('pR'),stage=$('stage');
 let pdf=null,n=0,aspect=1.414,pw=0,ph=0,zoom=1,dbl=true,pos=1,busy=false,fileKey='',cache=new Map(),renderW=0;
+let srcBytes=null,srcName='',exporting=false,libJob=null;
 const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
 if(store.get('liseuse-mode')==='1')dbl=false;
 
@@ -239,7 +244,8 @@ async function load(file){
   $('msg').textContent='';const prog=$('prog');prog.style.display='block';prog.firstChild.style.width='10%';
   try{
     const buf=await file.arrayBuffer();prog.firstChild.style.width='40%';
-    const task=pdfjsLib.getDocument({data:new Uint8Array(buf)});
+    srcBytes=new Uint8Array(buf);
+    const task=pdfjsLib.getDocument({data:srcBytes.slice()});
     task.onProgress=e=>{if(e.total)prog.firstChild.style.width=(40+60*e.loaded/e.total)+'%'};
     if(pdf)pdf.destroy();
     pdf=await task.promise;n=pdf.numPages;
@@ -247,8 +253,8 @@ async function load(file){
     fileKey=file.name+':'+file.size;
     let t=file.name.replace(/\.pdf$/i,'').replace(/^[0-9a-f]{8}-/i,'').replace(/[_]+/g,' ');
     try{const m=await pdf.getMetadata();if(m.info&&m.info.Title&&m.info.Title.trim())t=m.info.Title.trim()}catch(e){}
-    $('title').textContent=t;document.title=t+' · lineT';
-    $('empty').hidden=true;book.hidden=false;$('foot').hidden=false;
+    srcName=t;$('title').textContent=t;document.title=t+' · lineT';
+    $('empty').hidden=true;book.hidden=false;$('foot').hidden=false;$('dl').hidden=false;
     $('slider').max=n;cache.clear();renderW=0;
     pos=1;layout();
     const saved=parseInt(store.get('liseuse-pos:'+fileKey));
@@ -256,6 +262,71 @@ async function load(file){
     buildToc();
   }catch(e){$('msg').textContent="Impossible d'ouvrir ce PDF (fichier protégé ou abîmé ?)."}
   prog.style.display='none';
+}
+
+// Export: rebuild the PDF with two pages per sheet, matching the on-screen pagination
+// (cover alone on the right, then 2–3, 4–5…). Pages are embedded, not rasterised,
+// so text stays text and the file stays small.
+let toastEl=null,toastT=0;
+function toast(text,bad,sticky){
+  clearTimeout(toastT);
+  if(!toastEl){toastEl=document.createElement('div');document.body.appendChild(toastEl)}
+  toastEl.className='toast'+(bad?' bad':'');toastEl.setAttribute('role','status');toastEl.textContent=text;
+  if(!sticky)toastT=setTimeout(()=>{toastEl&&toastEl.remove();toastEl=null},bad?6000:3500);
+}
+function hideToast(){clearTimeout(toastT);if(toastEl){toastEl.remove();toastEl=null}}
+
+function loadLib(){
+  if(window.PDFLib)return Promise.resolve(window.PDFLib);
+  if(!libJob)libJob=new Promise((res,rej)=>{
+    const s=document.createElement('script');
+    s.src='https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js';
+    s.onload=()=>window.PDFLib?res(window.PDFLib):rej(new Error('lib'));
+    s.onerror=()=>{libJob=null;rej(new Error('net'))};
+    document.head.appendChild(s);
+  });
+  return libJob;
+}
+
+async function exportSpreads(){
+  if(!pdf||!srcBytes||exporting)return;
+  exporting=true;$('dl').disabled=true;
+  toast('Préparation du PDF en double page…',false,true);
+  try{
+    const L=await loadLib();
+    const src=await L.PDFDocument.load(srcBytes,{ignoreEncryption:true});
+    const out=await L.PDFDocument.create();
+    const embedded=await out.embedPages(src.getPages());
+    const total=embedded.length;
+    if(!total)throw new Error('empty');
+    const W=embedded[0].width,H=embedded[0].height;
+    const groups=[[0]];
+    for(let i=1;i<total;i+=2)groups.push(i+1<total?[i,i+1]:[i]);
+    const place=(sheet,idx,half)=>{
+      const e=embedded[idx],s=Math.min(W/e.width,H/e.height);
+      const w=e.width*s,h=e.height*s;
+      sheet.drawPage(e,{x:half*W+(W-w)/2,y:(H-h)/2,width:w,height:h});
+    };
+    for(const g of groups){
+      const sheet=out.addPage([W*2,H]);
+      if(g.length===1)place(sheet,g[0],g[0]===0?1:0);
+      else{place(sheet,g[0],0);place(sheet,g[1],1)}
+    }
+    const blob=new Blob([await out.save()],{type:'application/pdf'});
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement('a');
+    a.href=url;a.download=(srcName||'document')+' — double page.pdf';
+    document.body.appendChild(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),10000);
+    toast(groups.length+(groups.length>1?' feuilles préparées.':' feuille préparée.'));
+  }catch(e){
+    hideToast();
+    const why=e&&e.message==='net'?"Le module d'export n'a pas pu se charger. Vérifiez votre connexion."
+      :e&&e.message==='empty'?'Ce PDF ne contient aucune page.'
+      :"Export impossible : ce PDF est peut-être protégé.";
+    toast(why,true);
+  }
+  exporting=false;$('dl').disabled=false;
 }
 
 const pick=()=>$('file').click();
@@ -272,6 +343,7 @@ $('toc').onchange=e=>{if(e.target.value){pos=norm(+e.target.value);show()}e.targ
 $('zoomIn').onclick=()=>{zoom=Math.min(2.5,+(zoom+.25).toFixed(2));layout()};
 $('zoomOut').onclick=()=>{zoom=Math.max(1,+(zoom-.25).toFixed(2));layout()};
 $('mode').onclick=()=>{dbl=!dbl;store.set('liseuse-mode',dbl?'0':'1');pos=norm(pos);layout()};
+$('dl').onclick=exportSpreads;
 $('full').onclick=()=>{try{const p=document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();p&&p.catch(()=>{})}catch(e){}};
 document.addEventListener('keydown',e=>{
   if(e.target.tagName==='INPUT'&&e.target.type!=='range'||e.target.tagName==='SELECT')return;
