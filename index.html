@@ -251,6 +251,11 @@ async function load(file){
     if(pdf)pdf.destroy();
     pdf=await task.promise;n=pdf.numPages;
     const v=(await pdf.getPage(1)).getViewport({scale:1});aspect=v.height/v.width;
+    // Pages wider than tall are almost always already a spread (a scanned book,
+    // slides). Showing two of them side by side gives four columns of unreadable
+    // text, so open those one page at a time — the reader can still switch back.
+    dbl=store.get('liseuse-mode')!=='1';
+    if(aspect<1)dbl=false;
     fileKey=file.name+':'+file.size;
     let t=file.name.replace(/\.pdf$/i,'').replace(/^[0-9a-f]{8}-/i,'').replace(/[_]+/g,' ');
     try{const m=await pdf.getMetadata();if(m.info&&m.info.Title&&m.info.Title.trim())t=m.info.Title.trim()}catch(e){}
