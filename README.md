@@ -4,13 +4,22 @@ Liseuse web qui affiche n'importe quel PDF comme un vrai livre : couverture, dou
 
 Le PDF est lu directement dans le navigateur (pdf.js) : il n'est jamais envoyé sur un serveur.
 
-## Télécharger en double page
+## Télécharger
 
-Une fois un PDF ouvert, le bouton de téléchargement reconstruit le fichier avec
-deux pages par feuille, dans la pagination de la liseuse : couverture seule à
-droite, puis 2-3, 4-5… Les pages d'origine sont embarquées (pdf-lib) et non
-rasterisées, donc le texte reste sélectionnable et le fichier reste léger.
-Pratique pour imprimer en livret. Le module n'est chargé qu'au premier clic.
+Une fois un PDF ouvert, deux boutons apparaissent.
+
+**Le livre** (icône livre) — un fichier `.html` autonome qui contient la liseuse
+*et* le PDF. Un double-clic l'ouvre dans n'importe quel navigateur, avec les
+pages qui se tournent en 3D, le zoom et le sommaire. Le moteur pdf.js est inliné
+dans le fichier : il fonctionne **hors ligne**, sans rien installer, et se
+partage par mail ou clé USB. Compter environ 1,4 Mo pour le moteur, plus le PDF.
+
+**Le PDF à plat** (icône flèche) — un PDF reconstruit avec deux pages par
+feuille, dans la pagination de la liseuse : couverture seule à droite, puis 2-3,
+4-5… Les pages d'origine sont embarquées (pdf-lib) et non rasterisées, donc le
+texte reste sélectionnable et le fichier léger. Pratique pour imprimer en
+livret. Les pages ne s'y tournent pas : un PDF est un format figé, l'effet livre
+demande le fichier HTML ci-dessus.
 
 ## Déployer sur Vercel
 

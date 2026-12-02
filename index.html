@@ -79,7 +79,8 @@ select{min-height:44px;border-radius:10px;border:1px solid rgba(255,255,255,.18)
   <button class="btn" id="zoomOut" title="Dézoomer" aria-label="Dézoomer">−</button>
   <button class="btn" id="zoomIn" title="Zoomer" aria-label="Zoomer">+</button>
   <button class="btn hide-s" id="mode" title="Une ou deux pages">Double page</button>
-  <button class="btn" id="dl" title="Télécharger en double page" aria-label="Télécharger en double page" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg></button>
+  <button class="btn" id="dlBook" title="Télécharger le livre (fichier autonome, pages qui se tournent)" aria-label="Télécharger le livre" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 7C9.5 5 6.5 5 4 6v12c2.5-1 5.5-1 8 1 2.5-2 5.5-2 8-1V6c-2.5-1-5.5-1-8 1zm0 0v13"/></svg></button>
+  <button class="btn" id="dl" title="Télécharger en double page (PDF à plat)" aria-label="Télécharger en double page" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg></button>
   <button class="btn" id="full" title="Plein écran" aria-label="Plein écran"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
   <button class="btn primary" id="open"><span class="hide-s">Ouvrir un PDF</span><span class="show-s">Ouvrir</span></button>
   <input type="file" id="file" accept="application/pdf,.pdf" hidden>
@@ -99,7 +100,7 @@ select{min-height:44px;border-radius:10px;border:1px solid rgba(255,255,255,.18)
       <button class="btn primary" id="open2">Choisir un PDF</button>
       <div class="prog" id="prog"><i></i></div>
       <div class="msg" id="msg" role="status"></div>
-      <small>Le fichier reste sur votre appareil : rien n'est envoyé en ligne.<br>Clavier : ← → pour tourner, + − pour zoomer, F pour le plein écran.<br>Une fois ouvert, vous pourrez le retélécharger en double page.</small>
+      <small>Le fichier reste sur votre appareil : rien n'est envoyé en ligne.<br>Clavier : ← → pour tourner, + − pour zoomer, F pour le plein écran.<br>Une fois ouvert, vous pourrez le retélécharger en livre autonome ou en PDF double page.</small>
     </div>
   </div>
   <div class="book" id="book" hidden>
@@ -254,7 +255,8 @@ async function load(file){
     let t=file.name.replace(/\.pdf$/i,'').replace(/^[0-9a-f]{8}-/i,'').replace(/[_]+/g,' ');
     try{const m=await pdf.getMetadata();if(m.info&&m.info.Title&&m.info.Title.trim())t=m.info.Title.trim()}catch(e){}
     srcName=t;$('title').textContent=t;document.title=t+' · lineT';
-    $('empty').hidden=true;book.hidden=false;$('foot').hidden=false;$('dl').hidden=false;
+    $('empty').hidden=true;book.hidden=false;$('foot').hidden=false;
+    if(!window.__LINET_EMBED__){$('dl').hidden=false;$('dlBook').hidden=false}
     $('slider').max=n;cache.clear();renderW=0;
     pos=1;layout();
     const saved=parseInt(store.get('liseuse-pos:'+fileKey));
@@ -329,6 +331,45 @@ async function exportSpreads(){
   exporting=false;$('dl').disabled=false;
 }
 
+// Export 2: a standalone .html carrying the reader AND the PDF, so the pages
+// still turn. The pdf.js engine is inlined too, so the file works offline.
+function toB64(u8){let s='';const CH=0x8000;for(let i=0;i<u8.length;i+=CH)s+=String.fromCharCode.apply(null,u8.subarray(i,i+CH));return btoa(s)}
+const sizeStr=b=>b<1048576?Math.round(b/1024)+' Ko':(b/1048576).toFixed(1).replace('.',',')+' Mo';
+
+async function exportBook(){
+  if(!pdf||!srcBytes||exporting)return;
+  exporting=true;$('dlBook').disabled=true;$('dl').disabled=true;
+  toast('Préparation du livre autonome…',false,true);
+  try{
+    const grab=u=>fetch(u).then(r=>{if(!r.ok)throw new Error('net');return r.text()});
+    const [html,core,worker]=await Promise.all([
+      grab(location.href),
+      grab('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js'),
+      grab('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js')
+    ]);
+    const safe=s=>s.replace(/<\/script/gi,'<\\/script');
+    let out=html
+      .replace(/<script src="[^"]*\/pdf\.min\.js"><\/script>/,'<script>'+safe(core)+'<\/script>')
+      .replace(/<script src="[^"]*\/pdf\.worker\.min\.js"><\/script>/,'<script>'+safe(worker)+'<\/script>');
+    if(out.indexOf('cdnjs')!==-1&&/<script src="[^"]*pdf/.test(out))throw new Error('tmpl');
+    const boot='<script>window.__LINET_EMBED__=1;window.__LINET_NAME__='+JSON.stringify(srcName||'document')
+      +';window.__LINET_PDF__="'+toB64(srcBytes)+'";<\/script>\n';
+    out=out.replace('</head>',boot+'</head>');
+    const blob=new Blob([out],{type:'text/html;charset=utf-8'});
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement('a');
+    a.href=url;a.download=(srcName||'document')+' — livre.html';
+    document.body.appendChild(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),10000);
+    toast('Livre autonome prêt — '+sizeStr(blob.size)+'. Ouvrez-le dans un navigateur.');
+  }catch(e){
+    hideToast();
+    toast(e&&e.message==='net'?"Le moteur PDF n'a pas pu être récupéré. Vérifiez votre connexion."
+      :"Export impossible depuis cette page.",true);
+  }
+  exporting=false;$('dlBook').disabled=false;$('dl').disabled=false;
+}
+
 const pick=()=>$('file').click();
 $('open').onclick=pick;$('open2').onclick=pick;
 $('file').onchange=e=>{load(e.target.files[0]);e.target.value=''};
@@ -344,6 +385,7 @@ $('zoomIn').onclick=()=>{zoom=Math.min(2.5,+(zoom+.25).toFixed(2));layout()};
 $('zoomOut').onclick=()=>{zoom=Math.max(1,+(zoom-.25).toFixed(2));layout()};
 $('mode').onclick=()=>{dbl=!dbl;store.set('liseuse-mode',dbl?'0':'1');pos=norm(pos);layout()};
 $('dl').onclick=exportSpreads;
+$('dlBook').onclick=exportBook;
 $('full').onclick=()=>{try{const p=document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();p&&p.catch(()=>{})}catch(e){}};
 document.addEventListener('keydown',e=>{
   if(e.target.tagName==='INPUT'&&e.target.type!=='range'||e.target.tagName==='SELECT')return;
@@ -357,6 +399,16 @@ let tx=null,ty=0;
 stage.addEventListener('touchstart',e=>{if(e.touches.length===1){tx=e.touches[0].clientX;ty=e.touches[0].clientY}},{passive:true});
 stage.addEventListener('touchend',e=>{if(tx===null||zoom>1)return;const dx=e.changedTouches[0].clientX-tx,dy=e.changedTouches[0].clientY-ty;if(Math.abs(dx)>50&&Math.abs(dx)>Math.abs(dy))step(dx<0?1:-1);tx=null});
 const ro=new ResizeObserver(()=>{if(pdf){const p=pos;pos=norm(p);layout()}});ro.observe(stage);
+
+// Standalone export: the PDF travels inside this file, so open it straight away.
+if(window.__LINET_PDF__){
+  try{
+    const bin=atob(window.__LINET_PDF__);
+    const u8=new Uint8Array(bin.length);
+    for(let i=0;i<bin.length;i++)u8[i]=bin.charCodeAt(i);
+    load(new File([u8],(window.__LINET_NAME__||'document')+'.pdf',{type:'application/pdf'}));
+  }catch(e){$('msg').textContent="Le livre embarqué n'a pas pu être lu."}
+}
 }
 </script>
 </body>
