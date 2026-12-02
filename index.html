@@ -33,19 +33,40 @@ button,select,input{font:inherit;color:inherit}
 .btn svg{width:20px;height:20px}
 .show-s{display:none}
 select{min-height:44px;border-radius:10px;border:1px solid rgba(255,255,255,.18);background:#2b1f17;padding:0 10px;max-width:220px}
-.stage{flex:1;position:relative;overflow:auto;display:flex;padding:18px}
-.book{position:relative;perspective:2600px;margin:auto;flex:none}
-.page{position:absolute;top:0;background:var(--paper);overflow:hidden}
+.stage{flex:1;position:relative;overflow:auto;display:flex;padding:24px 30px 40px}
+/* Le livre comme objet : couverture qui depasse, tranches de pages empilees,
+   reliure creusee, le tout legerement incline pour qu'on le voie en volume. */
+.book{position:relative;perspective:2600px;transform-style:preserve-3d;transform:rotateX(7deg);margin:auto;flex:none;filter:drop-shadow(0 26px 34px rgba(0,0,0,.5))}
+.cover{position:absolute;left:-16px;right:-16px;top:-11px;bottom:-19px;z-index:0;
+  background:linear-gradient(160deg,#5b4030,#3b2a20 42%,#2a1d15);
+  border-radius:5px 5px 13px 13px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.07)}
+.single .cover{left:-13px;right:-13px}
+.edge{position:absolute;z-index:1;pointer-events:none}
+.eL,.eR{top:3px;bottom:7px;width:13px;
+  background:repeating-linear-gradient(to bottom,#f4efe8 0 2px,#cbc0b2 2px 3px)}
+.eL{left:-13px;border-radius:4px 0 0 5px;transform:perspective(900px) rotateY(16deg);transform-origin:right center;box-shadow:inset -3px 0 6px rgba(0,0,0,.28)}
+.eR{right:-13px;border-radius:0 4px 5px 0;transform:perspective(900px) rotateY(-16deg);transform-origin:left center;box-shadow:inset 3px 0 6px rgba(0,0,0,.28)}
+.eB{left:2px;right:2px;bottom:-14px;height:15px;
+  background:repeating-linear-gradient(to bottom,#f4efe8 0 2px,#c6bbac 2px 3px);
+  border-radius:0 0 7px 7px;
+  -webkit-mask-image:radial-gradient(120% 150% at 50% -62%,transparent 61%,#000 62%);
+  mask-image:radial-gradient(120% 150% at 50% -62%,transparent 61%,#000 62%);
+  box-shadow:inset 0 -3px 6px rgba(0,0,0,.3)}
+.spine{position:absolute;z-index:4;left:50%;bottom:-19px;width:16%;height:30px;transform:translateX(-50%);pointer-events:none;
+  background:radial-gradient(ellipse 50% 100% at 50% 8%,rgba(12,8,5,.95),rgba(12,8,5,.55) 56%,rgba(12,8,5,0) 78%)}
+.single .eB,.single .spine{display:none}
+.page{position:absolute;top:0;background:transparent;overflow:hidden;z-index:2}
 .page canvas{display:block;width:100%;height:100%}
-.pL{left:0;box-shadow:-6px 8px 24px rgba(0,0,0,.45)}
-.pR{box-shadow:6px 8px 24px rgba(0,0,0,.45)}
+.pL{left:0;border-radius:3px 0 0 3px}
+.pR{border-radius:0 3px 3px 0}
+.single .pL,.single .pR{border-radius:3px}
 .pL::after,.pR::after{content:"";position:absolute;inset:0;pointer-events:none}
-.pL::after{background:linear-gradient(to left,rgba(0,0,0,.22),rgba(0,0,0,0) 9%)}
-.pR::after{background:linear-gradient(to right,rgba(0,0,0,.22),rgba(0,0,0,0) 9%)}
-.single .pR::after{background:none}
+.pL::after{background:linear-gradient(to left,rgba(0,0,0,.28),rgba(0,0,0,.04) 11%,rgba(0,0,0,0) 26%,rgba(0,0,0,.07))}
+.pR::after{background:linear-gradient(to right,rgba(0,0,0,.28),rgba(0,0,0,.04) 11%,rgba(0,0,0,0) 26%,rgba(0,0,0,.07))}
+.single .pR::after{background:linear-gradient(to right,rgba(0,0,0,0),rgba(0,0,0,.06))}
 .hidden{visibility:hidden}
 .leaf{position:absolute;top:0;transform-style:preserve-3d;z-index:5;transition:transform .7s cubic-bezier(.45,.05,.3,1)}
-.leaf .face{position:absolute;inset:0;backface-visibility:hidden;background:var(--paper);overflow:hidden}
+.leaf .face{position:absolute;inset:0;backface-visibility:hidden;background:transparent;overflow:hidden}
 .leaf .face canvas{display:block;width:100%;height:100%}
 .leaf .back{transform:rotateY(180deg)}
 .leaf .shade{position:absolute;inset:0;pointer-events:none;transition:opacity .7s;opacity:0}
@@ -104,8 +125,13 @@ select{min-height:44px;border-radius:10px;border:1px solid rgba(255,255,255,.18)
     </div>
   </div>
   <div class="book" id="book" hidden>
+    <div class="cover" aria-hidden="true"></div>
+    <div class="edge eL" aria-hidden="true"></div>
+    <div class="edge eR" aria-hidden="true"></div>
+    <div class="edge eB" aria-hidden="true"></div>
     <div class="page pL" id="pL"><canvas></canvas></div>
     <div class="page pR" id="pR"><canvas></canvas></div>
+    <div class="spine" aria-hidden="true"></div>
     <div class="ribbon" id="ribbon"></div>
     <div class="hot l" id="hotL" aria-hidden="true"></div>
     <div class="hot r" id="hotR" aria-hidden="true"></div>
@@ -136,7 +162,11 @@ function norm(p){p=Math.max(1,Math.min(n,p));if(isDouble()&&p%2===0)p=p+1>n?p:p+
 
 function layout(){
   if(!pdf)return;
-  const d=isDouble(),W=stage.clientWidth-36,H=stage.clientHeight-36;
+  const cs=getComputedStyle(stage);
+  const padX=parseFloat(cs.paddingLeft)+parseFloat(cs.paddingRight);
+  const padY=parseFloat(cs.paddingTop)+parseFloat(cs.paddingBottom);
+  // keep room for the cover overhang and the page edges around the sheets
+  const d=isDouble(),W=stage.clientWidth-padX-34,H=stage.clientHeight-padY-38;
   ph=Math.floor(Math.min(H,(d?W/2:W)*aspect)*zoom);pw=Math.floor(ph/aspect);
   book.style.width=(d?pw*2:pw)+'px';book.style.height=ph+'px';
   book.classList.toggle('single',!d);
@@ -161,17 +191,39 @@ function bitmap(p){
   if(cache.size>16){const k=cache.keys().next().value;cache.delete(k)}
   return job;
 }
-function paint(canvas,p){
+// A real open book doesn't lie flat: the paper sinks and compresses as it
+// reaches the spine. Draw the page as vertical slices, each nudged down and
+// squashed a little more than the last, so the sheet curves into the gutter.
+function drawCurved(canvas,src,side){
+  const W=src.width,H=src.height;
+  canvas.width=W;canvas.height=H;
+  const ctx=canvas.getContext('2d');
+  ctx.clearRect(0,0,W,H);
+  ctx.fillStyle='#fff';
+  if(!side){ctx.fillRect(0,0,W,H);ctx.drawImage(src,0,0);return}
+  const N=72,sw=W/N;
+  for(let i=0;i<N;i++){
+    const x=i*sw;
+    const t=side==='L'?(i+0.5)/N:1-(i+0.5)/N;   // 1 right at the spine
+    const k=Math.pow(t,2.4);
+    // compress around the slice's own centre (foreshortening), plus a small sag
+    const dh=H*(1-0.11*k),dy=(H-dh)/2+H*0.028*k;
+    ctx.fillRect(x,dy,sw+1,dh);
+    ctx.drawImage(src,x,0,sw,H,x,dy,sw+1,dh);
+  }
+}
+function paint(canvas,p,side){
   const holder=canvas.parentElement;
   if(!p){holder.classList.add('hidden');return Promise.resolve()}
   holder.classList.remove('hidden');
-  return bitmap(p).then(src=>{if(!src)return;canvas.width=src.width;canvas.height=src.height;canvas.getContext('2d').drawImage(src,0,0)});
+  return bitmap(p).then(src=>{if(!src)return;drawCurved(canvas,src,side)});
 }
 function prefetch(){const s=isDouble()?2:1;for(let i=1;i<=s*2;i++){bitmap(pos+i);if(pos-i>=1)bitmap(pos-i)}}
 
 function show(){
   const s=spread(pos);
-  paint(pL.firstChild,s.l);paint(pR.firstChild,s.r);
+  const d2=isDouble();
+  paint(pL.firstChild,s.l,'L');paint(pR.firstChild,s.r,d2?'R':null);
   const shown=[s.l,s.r].filter(Boolean);
   $('num').textContent=(shown.length>1?shown.join('–'):shown[0]||'')+' / '+n;
   $('slider').value=s.r||s.l||1;
@@ -194,25 +246,26 @@ function step(dir){
   leaf.style.width=pw+'px';leaf.style.height=ph+'px';
   const fC=leaf.querySelector('.front canvas'),bC=leaf.querySelector('.back canvas');
   const shades=leaf.querySelectorAll('.shade');
-  let frontP,backP,under,underP,origin,left,angle;
+  let frontP,backP,under,underP,origin,left,angle,fSide,bSide,uSide;
   if(!d){ // single page: turn the whole page away
     frontP=cur.r;backP=null;under=pR;underP=nxt.r;origin='left';left=0;angle=dir>0?-180:0;
+    fSide=bSide=uSide=null;
     if(dir<0){frontP=nxt.r;origin='left';angle=0}
-  }else if(dir>0){frontP=cur.r;backP=nxt.l;under=pR;underP=nxt.r;origin='left';left=pw;angle=-180}
-  else{frontP=cur.l;backP=nxt.r;under=pL;underP=nxt.l;origin='right';left=0;angle=180}
+  }else if(dir>0){frontP=cur.r;backP=nxt.l;under=pR;underP=nxt.r;origin='left';left=pw;angle=-180;fSide='R';bSide='L';uSide='R'}
+  else{frontP=cur.l;backP=nxt.r;under=pL;underP=nxt.l;origin='right';left=0;angle=180;fSide='L';bSide='R';uSide='L'}
   leaf.style.left=left+'px';leaf.style.transformOrigin=origin+' center';
   shades[0].style.background='linear-gradient(to '+(origin==='left'?'right':'left')+',rgba(0,0,0,0),rgba(0,0,0,.35))';
   shades[1].style.background='linear-gradient(to '+origin+',rgba(0,0,0,0),rgba(0,0,0,.25))';
   const finish=()=>{pos=norm(target);leaf.remove();busy=false;show()};
   if(!d&&dir<0){ // single back: previous page swings back in
     leaf.style.transform='rotateY(-180deg)';
-    Promise.all([paint(fC,frontP)]).then(()=>{book.appendChild(leaf);leaf.getBoundingClientRect();leaf.style.transform='rotateY(0deg)';setTimeout(finish,720)});
+    Promise.all([paint(fC,frontP,fSide)]).then(()=>{book.appendChild(leaf);leaf.getBoundingClientRect();leaf.style.transform='rotateY(0deg)';setTimeout(finish,720)});
     return;
   }
-  Promise.all([paint(fC,frontP),paint(bC,backP)]).then(()=>{
+  Promise.all([paint(fC,frontP,fSide),paint(bC,backP,bSide)]).then(()=>{
     book.appendChild(leaf);
     if(!d)leaf.querySelector('.back').style.background='transparent';
-    paint(under.firstChild,underP).then(()=>{
+    paint(under.firstChild,underP,uSide).then(()=>{
       leaf.getBoundingClientRect();
       leaf.style.transform='rotateY('+angle+'deg)';shades.forEach(s=>s.style.opacity=1);
       setTimeout(finish,720);
